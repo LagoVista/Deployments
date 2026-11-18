@@ -75,6 +75,7 @@ namespace LagoVista.IoT.Deployment.Admin.Rest.Controllers
         private readonly IDeviceRepositoryManager _deviceRepositoryManager;
         private readonly IDeviceGroupManager _deviceGroupManager;
         private readonly IDeviceConnectionEventRepo _deviceConnectionEventRepo;
+        private readonly IDeviceProximityObservationRepo _deviceProximityObservationRepo;
         private readonly IDeviceAccountTransactionRepo _deviceAccountTransactionRepo;
         private readonly IDeviceStatusChangeRepo _deviceStatusChangeRepo;
         private readonly ISensorDataArchiveRepo _sensorDataArchiveRepo;
@@ -99,7 +100,7 @@ namespace LagoVista.IoT.Deployment.Admin.Rest.Controllers
             IServiceTicketCreator ticketCreator, UserAdmin.Interfaces.Managers.IEmailSender emailSender, ISmsSender smsSendeer,IDeviceManager deviceManager, INotificationSender notificationSender,
             IDistributionManager distroManager, IModelManager modelManager, ISecureStorage secureStorage, IAdminLogger logger, IMediaServicesManager mediaServicesManager, IAdminLogger adminLogger,
             IDeviceErrorHandler deviceErrorHandler, IRemoteServiceManager remoteServiceManager, IUsageMetricsManager usageMetricsManager, INotificationPublisher runtimeNotificationPublisher,
-            IDeviceRepositoryManager deviceRepositoryManager, IDeviceGroupManager deviceGroupManager, IDeviceConnectionEventRepo deviceConnectionEventRepo, IDeviceStatusChangeRepo deviceStatusChangeRepo,
+            IDeviceRepositoryManager deviceRepositoryManager, IDeviceGroupManager deviceGroupManager, IDeviceConnectionEventRepo deviceConnectionEventRepo, IDeviceProximityObservationRepo deviceProximityObservationRepo, IDeviceStatusChangeRepo deviceStatusChangeRepo,
             ISensorDataArchiveRepo sensorDataArchiveRepo, IDeviceExceptionRepo deviceExceptionRepo, IDeviceArchiveRepo deviceArchiveRepo, IDeviceAccountTransactionRepo deviceAccountTransactionRepo,
             IRuntimePemRepo runtimePemRepo, IRuntimeDeviceMediaRepo runtimeDeviceMediaRepo, IRuntimeLogRepo runtimeLogRepo)
         {
@@ -127,6 +128,7 @@ namespace LagoVista.IoT.Deployment.Admin.Rest.Controllers
             this._deviceRepositoryManager = deviceRepositoryManager ?? throw new ArgumentNullException(nameof(deviceRepositoryManager));
             this._deviceGroupManager = deviceGroupManager ?? throw new ArgumentNullException(nameof(deviceGroupManager));
             this._deviceConnectionEventRepo = deviceConnectionEventRepo ?? throw new ArgumentNullException(nameof(deviceConnectionEventRepo));
+            this._deviceProximityObservationRepo = deviceProximityObservationRepo ?? throw new ArgumentNullException(nameof(deviceProximityObservationRepo));
             this._deviceAccountTransactionRepo = deviceAccountTransactionRepo ?? throw new ArgumentNullException(nameof(deviceAccountTransactionRepo));
             this._deviceStatusChangeRepo = deviceStatusChangeRepo ?? throw new ArgumentNullException(nameof(deviceStatusChangeRepo));
             this._sensorDataArchiveRepo = sensorDataArchiveRepo ?? throw new ArgumentNullException(nameof(sensorDataArchiveRepo));
@@ -678,6 +680,34 @@ namespace LagoVista.IoT.Deployment.Admin.Rest.Controllers
 
             var repo = await GetRuntimeDeviceRepositoryAsync();
             return await _deviceConnectionEventRepo.AddDeviceConnectionEventAsync(repo, connectionEvent);
+        }
+
+        [HttpPost("/api/runtime-data/device/proximity")]
+        public async Task<InvokeResult> WriteDeviceProximityObservationsAsync([FromBody] List<DeviceProximityObservation> observations)
+        {
+            // Runtime-signed request verification is mandatory before accepting a batch.
+            await ValidateRequest(HttpContext.Request);
+            if (observations == null || observations.Count == 0 || observations.Count > 100)
+                return InvokeResult.FromError("A batch must contain between 1 and 100 proximity observations.");
+
+            var repo = await GetRuntimeDeviceRepositoryAsync();
+            var now = DateTime.UtcNow;
+            foreach (var item in observations)
+            {
+                if (item == null || String.IsNullOrWhiteSpace(item.DeviceUniqueId) ||
+                    String.IsNullOrWhiteSpace(item.ObservedDeviceId) ||
+                    item.TimeStamp == default(DateTime) ||
+                    item.TimeStamp > now.AddMinutes(5) || item.TimeStamp < now.AddDays(-14) ||
+                    !String.Equals(item.DeviceRepoId, repo.Id, StringComparison.OrdinalIgnoreCase))
+                    return InvokeResult.FromError("Proximity batch contains invalid identity or timestamp.");
+
+                // Always use the organization established by validated runtime signature,
+                // never organization information from a posted JSON body.
+                item.OrganizationId = OrgEntityHeader.Id;
+                item.Organization = OrgEntityHeader.Text;
+            }
+            await _deviceProximityObservationRepo.WriteAsync(observations);
+            return InvokeResult.Success;
         }
 
         [HttpPost("/api/runtime-data/notification/{target}")]
