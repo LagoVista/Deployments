@@ -16,6 +16,8 @@ using LagoVista.IoT.Logging.Loggers;
 using LagoVista.IoT.Pipeline.Admin.Models;
 using LagoVista.IoT.Pipeline.Models;
 using LagoVista.IoT.Web.Common.Attributes;
+using LagoVista.MediaServices.Interfaces;
+using LagoVista.Core.Exceptions;
 using LagoVista.IoT.Web.Common.Controllers;
 using LagoVista.UserAdmin.Models.Users;
 using Microsoft.AspNetCore.Authorization;
@@ -684,8 +686,26 @@ namespace LagoVista.IoT.Deployment.Admin.Rest.Controllers
         /// <param name="verbosity"></param>
         /// <returns></returns>
         [HttpGet("/api/wsuri/{channel}/{id}/{verbosity}")]
-        public async Task<InvokeResult<string>> GetMonitorUriAsync(string channel, string id, string verbosity)
+        public async Task<InvokeResult<string>> GetMonitorUriAsync(string channel, string id, string verbosity, [FromServices] IMediaLibraryManager mediaLibraries)
         {
+            // Reserved address on the existing entity channel. The generic wsrequest
+            // authorization is audit-only; enforce actual library read/ownership here.
+            if (id.StartsWith("media-library:", StringComparison.OrdinalIgnoreCase))
+            {
+                var parts = id.Split(':');
+                var org = OrgEntityHeader;
+                var user = UserEntityHeader;
+                if (!string.Equals(channel, "entity", StringComparison.OrdinalIgnoreCase) ||
+                    parts.Length != 3 || parts[0] != "media-library" ||
+                    org == null || user == null || org.Text == "PUBLIC" ||
+                    parts[1] != org.Id || !NormalizedId32.IsNormalizedId32(parts[2]))
+                    throw new NotAuthorizedException("Invalid media library subscription scope.");
+
+                var library = await mediaLibraries.GetMediaLibraryAsync(parts[2], org, user);
+                if (library == null || library.IsDeleted == true || library.OwnerOrganization?.Id != org.Id)
+                    throw new NotAuthorizedException("The selected media library does not belong to the active organization.");
+            }
+
             var sw = Stopwatch.StartNew();
             var response = await  _instanceManager.GetRemoteMonitoringURIAsync(channel, id, verbosity, OrgEntityHeader, UserEntityHeader);
             response.Timings.Add(new ResultTiming() { Key = "full", Ms = sw.ElapsedMilliseconds });
