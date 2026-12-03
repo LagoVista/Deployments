@@ -12,7 +12,6 @@
     <PackageVersion Include="LagoVista.Core.Rpc" Version="7.0.77" />
     <PackageVersion Include="LagoVista.Core.Rpc.Client" Version="7.0.77" />
     <PackageVersion Include="LagoVista.Core.TestBase" Version="7.0.77" />
-    <PackageVersion Include="LagoVista.IoT.Billing.Repos" Version="7.0.14" />
     <PackageVersion Include="LagoVista.IoT.DeviceAdmin" Version="7.0.9" />
     <PackageVersion Include="LagoVista.IoT.DeviceAdmin.Models" Version="7.0.9" />
     <PackageVersion Include="LagoVista.IoT.DeviceManagement.Core" Version="7.0.20" />
