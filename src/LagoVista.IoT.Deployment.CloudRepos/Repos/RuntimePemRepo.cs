@@ -49,7 +49,7 @@ namespace LagoVista.IoT.Deployment.CloudRepos.Repos
             definition.Index(record => record.DeviceId);
             definition.Index(record => record.MessageId);
             definition.Index(record => record.IsFailure);
-            definition.RetainFor(TimeSpan.FromDays(30));
+            definition.RetainFor(TimeSpan.FromDays(1));
         }
 
         public Task UpsertAsync(RuntimePemStorageRecord record)
