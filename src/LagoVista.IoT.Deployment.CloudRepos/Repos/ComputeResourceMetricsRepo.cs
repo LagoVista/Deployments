@@ -15,7 +15,7 @@ namespace LagoVista.IoT.Deployment.CloudRepos.Repos
     /// </summary>
     public sealed class ComputeResourceMetricsRepo : IComputeResourceMetricsWriterRepo, IComputeResourceMetricsHistoryRepo
     {
-        private static readonly TimeSpan Retention = TimeSpan.FromDays(90);
+        private static readonly TimeSpan Retention = TimeSpan.FromDays(7);
         private readonly IActivityRecordStore<ComputeResourceMetricActivityRecord> _store;
 
         public ComputeResourceMetricsRepo(IActivityRecordStore<ComputeResourceMetricActivityRecord> store)
