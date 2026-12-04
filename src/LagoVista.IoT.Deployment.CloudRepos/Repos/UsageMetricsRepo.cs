@@ -18,7 +18,7 @@ namespace LagoVista.IoT.Deployment.CloudRepos.Repos
 {
     public class UsageMetricsRepo : TableStorageBase<UsageMetrics>, IUsageMetricsRepo, IUsageMetricsHistoryRepo
     {
-        private static readonly TimeSpan UsageRetention = TimeSpan.FromDays(90);
+        private static readonly TimeSpan UsageRetention = TimeSpan.FromDays(7);
         private readonly IActivityRecordStore<UsageMetricActivityRecord> _activityStore;
 
         public UsageMetricsRepo(
