@@ -120,29 +120,19 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
             }
 
             var clientApp = await _repo.GetClientAppAsync(clientAppId);
-            if (clientApp == null)
+            if (clientApp == null || clientApp.IsDeleted == true)
             {
                 return InvokeResult<ClientApp>.FromError("Invalid Client App Id");
             }
 
             var secret1 = await _secureStorage.GetSecretAsync(clientApp.OwnerOrganization, clientApp.AppAuthKeyPrimarySecureId, clientApp.ClientAppUser);
-            if (!secret1.Successful)
-            {
-                return InvokeResult<ClientApp>.FromInvokeResult(secret1.ToInvokeResult());
-            }
-
-            if (KeysMatch(apiKey, secret1.Result))
+            if (secret1.Successful && KeysMatch(apiKey, secret1.Result))
             {
                 return InvokeResult<ClientApp>.Create(clientApp);
             }
 
             var secret2 = await _secureStorage.GetSecretAsync(clientApp.OwnerOrganization, clientApp.AppAuthKeySecondarySecureId, clientApp.ClientAppUser);
-            if (!secret2.Successful)
-            {
-                return InvokeResult<ClientApp>.FromInvokeResult(secret2.ToInvokeResult());
-            }
-
-            if (KeysMatch(apiKey, secret2.Result))
+            if (secret2.Successful && KeysMatch(apiKey, secret2.Result))
             {
                 return InvokeResult<ClientApp>.Create(clientApp);
             }
@@ -238,13 +228,17 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
         public async Task<InvokeResult> UpdateClientAppAsync(ClientApp clientApp, EntityHeader org, EntityHeader user)
         {
             var persisted = await _repo.GetClientAppAsync(clientApp.Id);
-            if (persisted == null || persisted.OwnerOrganization?.Id != org.Id)
+            if (persisted == null || persisted.IsDeleted == true || persisted.OwnerOrganization?.Id != org.Id)
                 return InvokeResult.FromError("Client app not found.");
 
             await AuthorizeAsync(persisted, AuthorizeActions.Update, user, org);
 
             clientApp.OwnerOrganization = persisted.OwnerOrganization;
             clientApp.ClientAppUser = persisted.ClientAppUser;
+            clientApp.OwnerUser = persisted.OwnerUser;
+            clientApp.IsDeleted = persisted.IsDeleted;
+            clientApp.DeletedBy = persisted.DeletedBy;
+            clientApp.DeletionDate = persisted.DeletionDate;
             clientApp.AppAuthKeyPrimarySecureId = persisted.AppAuthKeyPrimarySecureId;
             clientApp.AppAuthKeySecondarySecureId = persisted.AppAuthKeySecondarySecureId;
 
