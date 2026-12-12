@@ -14,6 +14,8 @@ using LagoVista.IoT.Logging.Loggers;
 using LagoVista.UserAdmin.Interfaces.Managers;
 using System;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using static LagoVista.Core.Models.AuthorizeResult;
 
@@ -39,6 +41,7 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
 
         public async Task<InvokeResult> AddClientAppAsync(ClientApp clientApp, EntityHeader org, EntityHeader user)
         {
+            clientApp.OwnerOrganization = org;
             ValidationCheck(clientApp, Actions.Create);
 
             await AuthorizeAsync(clientApp, AuthorizeResult.AuthorizeActions.Create, user, org);
@@ -128,7 +131,7 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
                 return InvokeResult<ClientApp>.FromInvokeResult(secret1.ToInvokeResult());
             }
 
-            if (apiKey == secret1.Result)
+            if (KeysMatch(apiKey, secret1.Result))
             {
                 return InvokeResult<ClientApp>.Create(clientApp);
             }
@@ -139,7 +142,7 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
                 return InvokeResult<ClientApp>.FromInvokeResult(secret2.ToInvokeResult());
             }
 
-            if (apiKey == secret2.Result)
+            if (KeysMatch(apiKey, secret2.Result))
             {
                 return InvokeResult<ClientApp>.Create(clientApp);
             }
@@ -216,16 +219,16 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
             return await _repo.GetClientAppsForOrgAsync(orgId, request);
         }
 
-        private static Random _rnd = new Random();
-
-        public string GenerateAPIKey()
+        private static bool KeysMatch(string supplied, string stored)
         {
-            var len = 64;
+            if (String.IsNullOrEmpty(supplied) || String.IsNullOrEmpty(stored))
+                return false;
 
-            var buffer = new byte[len];
-            _rnd.NextBytes(buffer);
-            return Convert.ToBase64String(buffer);
+            return CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(supplied), Encoding.UTF8.GetBytes(stored));
         }
+
+        public string GenerateAPIKey() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
 
         public Task<bool> QueryKeyInUse(string key, EntityHeader org)
         {
@@ -234,39 +237,41 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
 
         public async Task<InvokeResult> UpdateClientAppAsync(ClientApp clientApp, EntityHeader org, EntityHeader user)
         {
-            await AuthorizeAsync(clientApp, AuthorizeActions.Update, user, org);
+            var persisted = await _repo.GetClientAppAsync(clientApp.Id);
+            if (persisted == null || persisted.OwnerOrganization?.Id != org.Id)
+                return InvokeResult.FromError("Client app not found.");
 
-            var result = Validator.Validate(clientApp, Actions.Update);
+            await AuthorizeAsync(persisted, AuthorizeActions.Update, user, org);
 
-            if (!string.IsNullOrEmpty(clientApp.AppAuthKeyPrimary))
+            clientApp.OwnerOrganization = persisted.OwnerOrganization;
+            clientApp.ClientAppUser = persisted.ClientAppUser;
+            clientApp.AppAuthKeyPrimarySecureId = persisted.AppAuthKeyPrimarySecureId;
+            clientApp.AppAuthKeySecondarySecureId = persisted.AppAuthKeySecondarySecureId;
+
+            var result = Validator.Validate(clientApp, Actions.Update).ToInvokeResult();
+            if (!result.Successful)
+                return result;
+
+            var rotatePrimary = !String.IsNullOrEmpty(clientApp.AppAuthKeyPrimary);
+            var rotateSecondary = !String.IsNullOrEmpty(clientApp.AppAuthKeySecondary);
+
+            if (rotatePrimary)
             {
-                var removeResult = await _secureStorage.RemoveSecretAsync(org, clientApp.AppAuthKeyPrimarySecureId);
-                if (!removeResult.Successful)
-                {
-                    return removeResult.ToInvokeResult();
-                }
-
                 var primaryAddResult = await _secureStorage.AddSecretAsync(org, clientApp.AppAuthKeyPrimary);
                 if (!primaryAddResult.Successful)
-                {
                     return primaryAddResult.ToInvokeResult();
-                }
 
                 clientApp.AppAuthKeyPrimarySecureId = primaryAddResult.Result;
                 clientApp.AppAuthKeyPrimary = null;
             }
 
-            if (!string.IsNullOrEmpty(clientApp.AppAuthKeySecondary))
+            if (rotateSecondary)
             {
-                var removeResult = await _secureStorage.RemoveSecretAsync(org, clientApp.AppAuthKeySecondarySecureId);
-                if (!removeResult.Successful)
-                {
-                    return removeResult.ToInvokeResult();
-                }
-
                 var secondaryAddResult = await _secureStorage.AddSecretAsync(org, clientApp.AppAuthKeySecondary);
                 if (!secondaryAddResult.Successful)
                 {
+                    if (rotatePrimary)
+                        await _secureStorage.RemoveSecretAsync(org, clientApp.AppAuthKeyPrimarySecureId);
                     return secondaryAddResult.ToInvokeResult();
                 }
 
@@ -274,9 +279,25 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
                 clientApp.AppAuthKeySecondary = null;
             }
 
+            // Commit replacement references before retiring the old secrets.
             await _repo.UpdateClientAppAsync(clientApp);
 
-            return result.ToInvokeResult();
+            var cleanupFailed = false;
+            if (rotatePrimary && !String.IsNullOrEmpty(persisted.AppAuthKeyPrimarySecureId))
+            {
+                var removed = await _secureStorage.RemoveSecretAsync(org, persisted.AppAuthKeyPrimarySecureId);
+                cleanupFailed |= !removed.Successful;
+            }
+
+            if (rotateSecondary && !String.IsNullOrEmpty(persisted.AppAuthKeySecondarySecureId))
+            {
+                var removed = await _secureStorage.RemoveSecretAsync(org, persisted.AppAuthKeySecondarySecureId);
+                cleanupFailed |= !removed.Successful;
+            }
+
+            return cleanupFailed
+                ? InvokeResult.FromError("Keys rotated; old secret cleanup failed.")
+                : result;
         }
     }
 }
