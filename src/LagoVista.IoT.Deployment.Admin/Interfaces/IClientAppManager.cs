@@ -14,6 +14,7 @@ namespace LagoVista.IoT.Deployment.Admin
     public interface IClientAppManager
     {
         Task<InvokeResult<ClientApp>> AuthorizeAppAsync(string clientAppId, string apiKey);
+        Task<InvokeResult<ClientApp>> AuthorizeMcpAppAsync(string clientAppId, string apiKey);
 
         Task<InvokeResult> AddClientAppAsync(ClientApp clientApp, EntityHeader org, EntityHeader user);
         Task<ClientApp> GetClientAppAsync(string id, EntityHeader org, EntityHeader user);

@@ -12,7 +12,9 @@ using LagoVista.IoT.Deployment.Admin.Models;
 using LagoVista.IoT.Deployment.Admin.Repos;
 using LagoVista.IoT.Logging.Loggers;
 using LagoVista.UserAdmin.Interfaces.Managers;
+using LagoVista.UserAdmin.Models.Users;
 using System;
+using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -39,12 +41,55 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
             _orgManager = orgManager ?? throw new ArgumentNullException(nameof(orgManager));
         }
 
+        private async Task<bool> CanManageAssignedUserAsync(EntityHeader user)
+        {
+            var actor = await _userManager.FindByIdAsync(user.Id);
+            return actor != null && actor.Id == user.Id && actor.IsSystemAdmin &&
+                !actor.IsAccountDisabled && actor.IsDeleted != true && !actor.IsAnonymous;
+        }
+
+        private async Task<InvokeResult<EntityHeader>> ResolveAssignedUserAsync(string userId, EntityHeader org, EntityHeader actor)
+        {
+            if (!await CanManageAssignedUserAsync(actor))
+                return InvokeResult<EntityHeader>.FromError("System Administrator required to assign a ClientApp user.");
+
+            var selected = await _userManager.FindByIdAsync(userId);
+            if (selected == null || selected.Id != userId || selected.IsDeleted == true ||
+                selected.IsAccountDisabled || selected.IsAnonymous || selected.IsUserDevice ||
+                selected.LoginType != LoginTypes.AppUser || !selected.EmailConfirmed)
+                return InvokeResult<EntityHeader>.FromError("Select an enabled application user in the current organization.");
+
+            var memberships = await _orgManager.GetOrganizationsForUserAsync(selected.Id, org, actor);
+            if (memberships == null || !memberships.Any(m =>
+                String.Equals(m.OrgId.ToString(), org.Id, StringComparison.OrdinalIgnoreCase) &&
+                String.Equals(m.UserId.ToString(), selected.Id, StringComparison.OrdinalIgnoreCase)))
+                return InvokeResult<EntityHeader>.FromError("The selected user is not a member of this organization.");
+
+            return InvokeResult<EntityHeader>.Create(selected.ToEntityHeader());
+        }
+
+        private async Task RequireAssignedUserAdministrationAsync(ClientApp app, EntityHeader user)
+        {
+            if (app.UsesAssignedUser && !await CanManageAssignedUserAsync(user))
+                throw new UnauthorizedAccessException("System Administrator required to manage an assigned ClientApp identity.");
+        }
+
         public async Task<InvokeResult> AddClientAppAsync(ClientApp clientApp, EntityHeader org, EntityHeader user)
         {
             clientApp.OwnerOrganization = org;
             ValidationCheck(clientApp, Actions.Create);
 
             await AuthorizeAsync(clientApp, AuthorizeResult.AuthorizeActions.Create, user, org);
+
+            // Only an explicit, authorized selection changes the default service-account lifecycle.
+            clientApp.UsesAssignedUser = !String.IsNullOrWhiteSpace(clientApp.ClientAppUser?.Id);
+            if (clientApp.UsesAssignedUser)
+            {
+                var selected = await ResolveAssignedUserAsync(clientApp.ClientAppUser.Id, org, user);
+                if (!selected.Successful)
+                    return selected.ToInvokeResult();
+                clientApp.ClientAppUser = selected.Result;
+            }
 
             var primaryAddResult = await _secureStorage.AddSecretAsync(org, clientApp.AppAuthKeyPrimary);
             if (!primaryAddResult.Successful)
@@ -64,50 +109,59 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
             clientApp.AppAuthKeySecondarySecureId = secondaryAddResult.Result;
             clientApp.AppAuthKeySecondary = null;
 
-            var clientAppUserId = Guid.NewGuid().ToId();
-            clientApp.ClientAppUser = EntityHeader.Create(clientAppUserId, $"{clientApp.Key} Service Account");
-
-            var fullOrg = await _orgManager.GetOrganizationAsync(org.Id, org, user);
-
-            var clientAppEmail = $"{fullOrg.Namespace}.{clientApp.Key}@nodomain.cantlogin";
-
-            var result = await _userManager.CreateAsync(new UserAdmin.Models.Users.AppUser()
+            if (!clientApp.UsesAssignedUser)
             {
-                CurrentOrganization = fullOrg.CreateSummary(),
-                Email = clientAppEmail,
-                FirstName = clientApp.Name,
-                LastName = "Service Account",
-                Id = clientAppUserId,
-                UserName = clientAppEmail,
-                OwnerOrganization = org,
-                IsAppBuilder = true,
-                IsOrgAdmin = false,
-                IsSystemAdmin = false,
-                IsRuntimeuser = true,
-                PhoneNumberConfirmed = true,
-                EmailConfirmed = true,
-                CreationDate = clientApp.CreationDate,
-                LastUpdatedDate = clientApp.CreationDate,
-                LastUpdatedBy = user,
-                CreatedBy = user,
-                IsAccountDisabled = false,
-                Name = clientApp.ClientAppUser.Text,
-                PhoneNumber = "612 555-1212",
-            }, $"NuvI0Tabc{Guid.NewGuid().ToId()}");
+                var clientAppUserId = Guid.NewGuid().ToId();
+                clientApp.ClientAppUser = EntityHeader.Create(clientAppUserId, $"{clientApp.Key} Service Account");
+
+                var fullOrg = await _orgManager.GetOrganizationAsync(org.Id, org, user);
+
+                var clientAppEmail = $"{fullOrg.Namespace}.{clientApp.Key}@nodomain.cantlogin";
+
+                var result = await _userManager.CreateAsync(new UserAdmin.Models.Users.AppUser()
+                {
+                    CurrentOrganization = fullOrg.CreateSummary(),
+                    Email = clientAppEmail,
+                    FirstName = clientApp.Name,
+                    LastName = "Service Account",
+                    Id = clientAppUserId,
+                    UserName = clientAppEmail,
+                    OwnerOrganization = org,
+                    IsAppBuilder = true,
+                    IsOrgAdmin = false,
+                    IsSystemAdmin = false,
+                    IsRuntimeuser = true,
+                    PhoneNumberConfirmed = true,
+                    EmailConfirmed = true,
+                    CreationDate = clientApp.CreationDate,
+                    LastUpdatedDate = clientApp.CreationDate,
+                    LastUpdatedBy = user,
+                    CreatedBy = user,
+                    IsAccountDisabled = false,
+                    Name = clientApp.ClientAppUser.Text,
+                    PhoneNumber = "612 555-1212",
+                }, $"NuvI0Tabc{Guid.NewGuid().ToId()}");
 
 
-            if(!result.Successful)
-            {
-                return result;
+                if(!result.Successful)
+                {
+                    return result;
+                }
+
+                await _orgManager.AddUserToOrgAsync(org.Id, clientAppUserId, org, user);
             }
-
-            await _orgManager.AddUserToOrgAsync(org.Id, clientAppUserId, org, user);
             await _repo.AddClientAppAsync(clientApp);
 
             return InvokeResult.Success;
         }
 
-        public async Task<InvokeResult<ClientApp>> AuthorizeAppAsync(string clientAppId, string apiKey)
+        public Task<InvokeResult<ClientApp>> AuthorizeAppAsync(string clientAppId, string apiKey) =>
+            AuthorizeCredentialAsync(clientAppId, apiKey, allowAssignedUser: false);
+
+        public Task<InvokeResult<ClientApp>> AuthorizeMcpAppAsync(string clientAppId, string apiKey) =>
+            AuthorizeCredentialAsync(clientAppId, apiKey, allowAssignedUser: true);
+
+        private async Task<InvokeResult<ClientApp>> AuthorizeCredentialAsync(string clientAppId, string apiKey, bool allowAssignedUser)
         {
             if (String.IsNullOrEmpty(clientAppId))
             {
@@ -120,7 +174,7 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
             }
 
             var clientApp = await _repo.GetClientAppAsync(clientAppId);
-            if (clientApp == null || clientApp.IsDeleted == true)
+            if (clientApp == null || clientApp.IsDeleted == true || (clientApp.UsesAssignedUser && !allowAssignedUser))
             {
                 return InvokeResult<ClientApp>.FromError("Invalid Client App Id");
             }
@@ -161,6 +215,7 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
         {
             var clientApp = await _repo.GetClientAppAsync(id);
             await AuthorizeAsync(clientApp, AuthorizeActions.Read, user, org, "GetSecrets");
+            await RequireAssignedUserAdministrationAsync(clientApp, user);
 
             var secret1 = await _secureStorage.GetSecretAsync(org, clientApp.AppAuthKeyPrimarySecureId, user);
             if (!secret1.Successful)
@@ -188,6 +243,7 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
         {
             var clientApp = await _repo.GetClientAppAsync(id);
             await AuthorizeAsync(clientApp, AuthorizeActions.Read, user, org);
+            await RequireAssignedUserAdministrationAsync(clientApp, user);
             return clientApp;
         }
 
@@ -195,6 +251,8 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
         {
             var clientApp = await _repo.GetKioskClientAppAsync(org.Id, kioskId);
             await AuthorizeAsync(clientApp, AuthorizeActions.Read, user, org);
+            if (clientApp.UsesAssignedUser)
+                throw new UnauthorizedAccessException("Assigned ClientApp users are not available for kiosk authentication.");
             var secrets = await GetClientAppSecretsAsync(clientApp.Id, org, user);
             var summary = new KioskClientAppSummary()
             {
@@ -232,9 +290,26 @@ namespace LagoVista.IoT.Deployment.Admin.Managers
                 return InvokeResult.FromError("Client app not found.");
 
             await AuthorizeAsync(persisted, AuthorizeActions.Update, user, org);
+            await RequireAssignedUserAdministrationAsync(persisted, user);
 
+            var selectedId = clientApp.ClientAppUser?.Id;
+            var replaceUser = !String.IsNullOrWhiteSpace(selectedId) && selectedId != persisted.ClientAppUser?.Id;
             clientApp.OwnerOrganization = persisted.OwnerOrganization;
             clientApp.ClientAppUser = persisted.ClientAppUser;
+            clientApp.UsesAssignedUser = persisted.UsesAssignedUser;
+
+            if (replaceUser)
+            {
+                var selected = await ResolveAssignedUserAsync(selectedId, org, user);
+                if (!selected.Successful)
+                    return selected.ToInvokeResult();
+                clientApp.ClientAppUser = selected.Result;
+                clientApp.UsesAssignedUser = true;
+
+                // Previous key holders must not inherit another user's privileges.
+                clientApp.AppAuthKeyPrimary = GenerateAPIKey();
+                clientApp.AppAuthKeySecondary = GenerateAPIKey();
+            }
             clientApp.OwnerUser = persisted.OwnerUser;
             clientApp.IsDeleted = persisted.IsDeleted;
             clientApp.DeletedBy = persisted.DeletedBy;

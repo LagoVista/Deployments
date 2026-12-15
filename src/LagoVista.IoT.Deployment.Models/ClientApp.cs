@@ -29,7 +29,11 @@ namespace LagoVista.IoT.Deployment.Admin.Models
 
 
 
+        [FormField(LabelResource: DeploymentAdminResources.Names.ClientApp_AssignedUser, FieldType: FieldTypes.UserPicker, ResourceType: typeof(DeploymentAdminResources), IsRequired: false)]
         public EntityHeader ClientAppUser { get; set; }
+
+        // Server-managed marker: explicitly assigned identities are MCP-only.
+        public bool UsesAssignedUser { get; set; }
 
         [FormField(LabelResource: DeploymentAdminResources.Names.ClientApp_McpAccessEnabled, FieldType: FieldTypes.CheckBox, ResourceType: typeof(DeploymentAdminResources))]
         public bool McpAccessEnabled { get; set; }
@@ -55,6 +59,7 @@ namespace LagoVista.IoT.Deployment.Admin.Models
                 nameof(ClientApp.Description),
                 nameof(ClientApp.AppAuthKeyPrimary),
                 nameof(ClientApp.AppAuthKeySecondary),
+                nameof(ClientApp.ClientAppUser),
                 nameof(ClientApp.McpAccessEnabled),
                 nameof(ClientApp.DeploymentInstance),
                 nameof(ClientApp.DeviceTypes),
