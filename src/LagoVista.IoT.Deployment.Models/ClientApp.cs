@@ -31,6 +31,9 @@ namespace LagoVista.IoT.Deployment.Admin.Models
 
         public EntityHeader ClientAppUser { get; set; }
 
+        [FormField(LabelResource: DeploymentAdminResources.Names.ClientApp_McpAccessEnabled, FieldType: FieldTypes.CheckBox, ResourceType: typeof(DeploymentAdminResources))]
+        public bool McpAccessEnabled { get; set; }
+
         [FormField(LabelResource: DeploymentAdminResources.Names.ClientApp_AppAuthKey1, FieldType: FieldTypes.Secret, SecureIdFieldName:nameof(AppAuthKeyPrimarySecureId), ResourceType: typeof(DeploymentAdminResources), IsUserEditable: false)]
         public String AppAuthKeyPrimary { get; set; }
 
@@ -52,6 +55,7 @@ namespace LagoVista.IoT.Deployment.Admin.Models
                 nameof(ClientApp.Description),
                 nameof(ClientApp.AppAuthKeyPrimary),
                 nameof(ClientApp.AppAuthKeySecondary),
+                nameof(ClientApp.McpAccessEnabled),
                 nameof(ClientApp.DeploymentInstance),
                 nameof(ClientApp.DeviceTypes),
                 nameof(ClientApp.DeviceConfigurations),

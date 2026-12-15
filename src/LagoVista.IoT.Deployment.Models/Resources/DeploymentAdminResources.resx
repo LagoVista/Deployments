@@ -897,6 +897,9 @@
   <data name="RemoteDeployment_Title" xml:space="preserve">
     <value>Remote Deployment</value>
   </data>
+  <data name="ClientApp_McpAccessEnabled" xml:space="preserve">
+    <value>Enable MCP Access</value>
+  </data>
   <data name="ClientApp_AppAuthKey1" xml:space="preserve">
     <value>App Auth Key - Primary</value>
   </data>

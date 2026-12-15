@@ -29,6 +29,8 @@ namespace LagoVista.IoT.Deployment.Models.Resources
             return str;
         }
 
+//Resources:DeploymentAdminResources:ClientApp_McpAccessEnabled
+        public static string ClientApp_McpAccessEnabled { get { return GetResourceString("ClientApp_McpAccessEnabled"); } }
 //Resources:DeploymentAdminResources:ClientApp_AppAuthKey1
         public static string ClientApp_AppAuthKey1 { get { return GetResourceString("ClientApp_AppAuthKey1"); } }
 //Resources:DeploymentAdminResources:ClientApp_AppAuthKey2
@@ -1299,6 +1301,7 @@ namespace LagoVista.IoT.Deployment.Models.Resources
 
         public static class Names
         {
+            public const string ClientApp_McpAccessEnabled = "ClientApp_McpAccessEnabled";
             public const string ClientApp_AppAuthKey1 = "ClientApp_AppAuthKey1";
             public const string ClientApp_AppAuthKey2 = "ClientApp_AppAuthKey2";
             public const string ClientApp_Description = "ClientApp_Description";
